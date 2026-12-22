@@ -10,36 +10,39 @@
 
 import type { CallToolResult, ContentBlock, EmbeddedResource } from '@modelcontextprotocol/client';
 import { dataUrl } from './chatContent.ts';
-import { decodedSize, NOT_INCLUDED, textValue } from './toolResults.ts';
+import { decodedSize, NOT_INCLUDED, resultJson, textJson } from './toolResults.ts';
 import type { ToolResultPart } from './types.ts';
 
 type ResultContent = Pick<CallToolResult, 'content' | 'structuredContent'>;
 
-function resourceValue({ resource }: EmbeddedResource): Record<string, unknown> {
+function resourceJson({ resource }: EmbeddedResource): string {
   const { uri, mimeType } = resource;
   if ('text' in resource) {
-    return { type: 'resource', uri, mimeType, text: textValue(resource.text) };
+    const metadata = JSON.stringify({ type: 'resource', uri, mimeType });
+    return `${metadata.slice(0, -1)},"text":${textJson(resource.text)}}`;
   }
-  return { type: 'resource', uri, mimeType, size: decodedSize(resource.blob), data: NOT_INCLUDED };
+  return JSON.stringify({ type: 'resource', uri, mimeType, size: decodedSize(resource.blob), data: NOT_INCLUDED });
 }
 
 // One block as the model reads it. Fields a block leaves out are left out of the document by `JSON.stringify`.
-function blockValue(block: ContentBlock): unknown {
+function blockJson(block: ContentBlock): string {
   switch (block.type) {
     case 'text':
-      return textValue(block.text);
+      return textJson(block.text);
     case 'image':
-    case 'audio':
-      return { type: block.type, mimeType: block.mimeType, size: decodedSize(block.data), data: NOT_INCLUDED };
+    case 'audio': {
+      const { type, mimeType, data } = block;
+      return JSON.stringify({ type, mimeType, size: decodedSize(data), data: NOT_INCLUDED });
+    }
     case 'resource_link': {
       const { name, title, uri, description, mimeType, size } = block;
-      return { type: 'resource_link', name, title, uri, description, mimeType, size };
+      return JSON.stringify({ type: 'resource_link', name, title, uri, description, mimeType, size });
     }
     case 'resource':
-      return resourceValue(block);
+      return resourceJson(block);
     default:
       // A type of a later revision of the protocol, whose fields this client does not know.
-      return { type: (block as { type: string }).type, data: NOT_INCLUDED };
+      return JSON.stringify({ type: (block as { type: string }).type, data: NOT_INCLUDED });
   }
 }
 
@@ -71,7 +74,7 @@ export function toolResultText(result: ResultContent): string {
   if (content.length === 0) {
     return JSON.stringify(structured);
   }
-  return JSON.stringify({ content: content.map(blockValue), structuredContent: structured });
+  return resultJson(content.map(blockJson), structured);
 }
 
 // The media type of an image a model can receive: one type and subtype, such as `image/png`. The protocol takes any
@@ -85,7 +88,7 @@ function blockPart(block: ContentBlock): ToolResultPart {
   if (block.type === 'image' && IMAGE_TYPE.test(block.mimeType)) {
     return { type: 'image', url: dataUrl({ mediaType: block.mimeType, data: block.data }) };
   }
-  return { type: 'text', text: JSON.stringify(blockValue(block)) };
+  return { type: 'text', text: blockJson(block) };
 }
 
 // The result as the model reads it: with `images`, a result holding an image reads as parts, and any other result

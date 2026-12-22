@@ -119,3 +119,26 @@ test('an image block whose media type names no image reads as its JSON, with its
     ]);
   }
 });
+
+test('adding a resource link preserves the exact digits of a JSON document id', () => {
+  const text = { type: 'text' as const, text: '{"id":1234567890123456789,"title":"Recovery"}' };
+  const link = { type: 'resource_link' as const, name: 'Notes', uri: 'https://atlas.invalid/notes' };
+  assert.equal(toolResultText({ content: [text] }), text.text);
+  const mixed = toolResultText({ content: [text, link] });
+  assert.equal(mixed, `{"content":[${text.text},${JSON.stringify(link)}]}`);
+  assert.ok(linkAllowed(link.uri, { toolResults: [mixed] }));
+  assert.ok(!linkAllowed('https://elsewhere.example/', { toolResults: [mixed] }));
+});
+
+test('nested numbers keep their spelling and only complete objects and arrays become JSON values', () => {
+  const nested = '[{"ids":[42,"1234567890123456789",1234567890123456789],"score":0.1234567890123456789}]';
+  const ordinary = ['Notes', '42', 'null', '{"id":1},{"id":2}', '[]],"extra":true,"x":[[]'];
+  const mixed = toolResultText({ content: [
+    { type: 'text', text: nested },
+    ...ordinary.map((text) => ({ type: 'text' as const, text })),
+    { type: 'resource', resource: { uri: 'https://atlas.invalid/notes', text: nested } },
+  ] });
+  assert.ok(mixed.startsWith(`{"content":[${nested},`));
+  assert.ok(mixed.endsWith(`"text":${nested}}]}`));
+  assert.deepEqual(JSON.parse(mixed).content.slice(1, -1), ordinary);
+});

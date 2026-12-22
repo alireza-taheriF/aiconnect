@@ -21,15 +21,24 @@ export function decodedSize(base64: string): number {
   return Math.floor((base64.length * 3) / 4) - padding;
 }
 
-// A text as it sits in a JSON document: the value it holds when it is a JSON object or list, so the answer guard
-// reads its fields as it reads a result in JSON, and the text itself otherwise.
-export function textValue(text: string): unknown {
+// Validate the whole block before embedding it as one JSON value. Use the original object or array so the
+// guard still sees its fields and a number beyond JavaScript's precision keeps every digit.
+export function textJson(text: string): string {
   try {
     const parsed: unknown = JSON.parse(text);
-    return typeof parsed === 'object' && parsed !== null ? parsed : text;
+    if (typeof parsed === 'object' && parsed !== null) {
+      return text;
+    }
   } catch {
-    return text;
+    // Plain text and incomplete JSON are strings, as are blocks holding only a scalar.
   }
+  return JSON.stringify(text);
+}
+
+// Each block is already one complete JSON value, including the quotes of a plain text block.
+export function resultJson(blocks: string[], structured?: unknown): string {
+  const extra = structured === undefined ? '' : `,"structuredContent":${JSON.stringify(structured)}`;
+  return `{"content":[${blocks.join(',')}]${extra}}`;
 }
 
 // The bytes of an image given as a `data:` URL. An image given by its address weighs nothing in the request.
@@ -85,8 +94,7 @@ export function toolResultStandIn(content: string | ToolResultPart[]): string {
   if (!hasImages(content)) {
     return toolResultText(content);
   }
-  const described = content.map((part) => (part.type === 'text' ? textValue(part.text) : imageDescription(part)));
-  return JSON.stringify({ content: described });
+  return resultJson(content.map((part) => (part.type === 'text' ? textJson(part.text) : standInPart(part).text)));
 }
 
 // The image drawn again at the size models read, or its stand in when the page cannot draw it, or when it is larger

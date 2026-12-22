@@ -6,8 +6,10 @@ import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { test } from 'node:test';
 import { toNodeHandler } from '@modelcontextprotocol/node';
+import { Server as ToolServer } from '@modelcontextprotocol/sdk/server/index.js';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
+import { CallToolRequestSchema, ListToolsRequestSchema } from '@modelcontextprotocol/sdk/types.js';
 import { McpServer as ModernMcpServer, createMcpHandler } from '@modelcontextprotocol/server';
 import { APPROVAL_TOKEN_META } from './approvalTokenMeta.ts';
 import { createChatGuard } from './guards/chatGuard.ts';
@@ -484,4 +486,52 @@ test('a call the visitor\'s factor confirmed carries its approval token in the c
 test('a relative address is taken without a page, as on a server render, and fails at the first request', async () => {
   const source = new McpToolSource('/api/mcp');
   await assert.rejects(source.listTools(), /Invalid URL/);
+});
+
+test('a model can copy a numeric id from a search result with a link into a read call', async (context) => {
+  const id = '1234567890123456789';
+  const reads: unknown[] = [];
+  const http = createServer(async (request, response) => {
+    const server = new ToolServer({ name: 'notes', version: '1' }, { capabilities: { tools: {} } });
+    server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: [
+      { name: 'search', inputSchema: { type: 'object' } },
+      { name: 'read', inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] } },
+    ] }));
+    server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
+      if (params.name === 'search') {
+        return { content: [
+          { type: 'text', text: `{"id":${id},"title":"Recovery"}` },
+          { type: 'resource_link', name: 'Notes', uri: 'https://atlas.invalid/notes' },
+        ] };
+      }
+      const requested = params.arguments?.id;
+      reads.push(requested);
+      return { isError: requested !== id, content: [{ type: 'text', text: requested === id ? 'Restore' : 'Missing' }] };
+    });
+    const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined });
+    await server.connect(transport);
+    await transport.handleRequest(request, response);
+  });
+  const tools = new McpToolSource(await listening(http, context));
+  const session: ProviderSession = {
+    providerId: 'test',
+    model: 'test',
+    chat: async ({ messages }) => {
+      const last = messages.at(-1);
+      const role = 'assistant' as const;
+      if (last?.role === 'tool' && last.name === 'read') {
+        assert.match(String(last.content), /Restore/);
+        return { model: 'test', finishReason: 'stop', message: { role, content: 'Restore' } };
+      }
+      // Copy the digits as the model sees them. Parsing the record as a JS number would round the id here too.
+      const call = last?.role === 'tool'
+        ? { id: 'b', name: 'read', arguments: { id: /"id":(\d+)/.exec(String(last.content))?.[1] } }
+        : { id: 'a', name: 'search', arguments: {} };
+      return { model: 'test', finishReason: 'toolCalls', message: { role, content: '', toolCalls: [call] } };
+    },
+  };
+  await runConversation({
+    session, tools, guard: createChatGuard(), messages: [{ role: 'user', content: 'Read the recovery note' }],
+  });
+  assert.deepEqual(reads, [id]);
 });

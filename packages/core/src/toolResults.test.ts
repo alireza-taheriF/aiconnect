@@ -240,3 +240,9 @@ test('the same image in separate tool messages costs its bytes each time', () =>
   assert.equal(typeof oldest.content, 'string');
   assert.deepEqual(newer, messages.slice(1));
 });
+
+test('an image stand in keeps the exact document id beside the redacted image', () => {
+  const text = '{"id":1234567890123456789}';
+  const result = toolResultStandIn([{ type: 'text', text }, { type: 'image', url: 'data:image/png;base64,aGk=' }]);
+  assert.equal(result, `{"content":[${text},{"type":"image","mimeType":"image/png","size":2,"data":"not included"}]}`);
+});
